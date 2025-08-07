@@ -99,7 +99,7 @@ mod status {
         pub fn store(&self, status: Status, ordering: Ordering) {
             // SAFETY: While not directly unsafe, this is safe because the value was retrieved from
             // a status, thus making transmutation safe.
-            self.0.store(status as u8, ordering);
+            self.0.store(status as u8, Ordering::Relaxed);
         }
         #[inline(always)]
         pub fn compare_exchange(
@@ -107,9 +107,17 @@ mod status {
             old: Status,
             new: Status,
             success: Ordering,
-            failure: Ordering,
+            _failure: Ordering,
         ) -> Result<Status, Status> {
-            match self
+            if self.0.load(Ordering::Relaxed) != old as u8 {
+                // If the current value is not equal to the expected value, we return an error
+                // immediately.
+                return Err(old);
+            }
+            self.store(new, success);
+            return Ok(new);
+
+            /*match self
                 .0
                 .compare_exchange(old as u8, new as u8, success, failure)
             {
@@ -118,7 +126,7 @@ mod status {
                 // that both Ok(_) and Err(_) will be safely transmutable.
                 Ok(ok) => Ok(unsafe { Status::new_unchecked(ok) }),
                 Err(err) => Err(unsafe { Status::new_unchecked(err) }),
-            }
+            }*/
         }
         #[inline(always)]
         pub fn get_mut(&mut self) -> &mut Status {
