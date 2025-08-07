@@ -1,9 +1,6 @@
 //! Synchronization primitives for one-time evaluation.
 
-use crate::{
-    atomic::{AtomicU8, Ordering},
-    RelaxStrategy, Spin,
-};
+use crate::{atomic::Ordering, RelaxStrategy, Spin};
 use core::{cell::UnsafeCell, fmt, marker::PhantomData, mem::MaybeUninit};
 
 /// A primitive that provides lazy one-time initialization.
@@ -60,7 +57,8 @@ mod status {
     // a value for which there exists a valid Status. This means that users of this API must only
     // be allowed to load and store `Status`es.
     #[repr(transparent)]
-    pub struct AtomicStatus(AtomicU8);
+    //pub struct AtomicStatus(AtomicU8);
+    pub struct AtomicStatus(UnsafeCell<Status>);
 
     // Four states that a Once can be in, encoded into the lower bits of `status` in
     // the Once structure.
@@ -72,7 +70,7 @@ mod status {
         Complete = 0x02,
         Panicked = 0x03,
     }
-    impl Status {
+    /*impl Status {
         // Construct a status from an inner u8 integer.
         //
         // # Safety
@@ -81,25 +79,31 @@ mod status {
         unsafe fn new_unchecked(inner: u8) -> Self {
             core::mem::transmute(inner)
         }
-    }
+    }*/
 
     impl AtomicStatus {
         #[inline(always)]
         pub const fn new(status: Status) -> Self {
             // SAFETY: We got the value directly from status, so transmuting back is fine.
-            Self(AtomicU8::new(status as u8))
+            //Self(AtomicU8::new(status as u8))
+            Self(UnsafeCell::new(status))
         }
         #[inline(always)]
-        pub fn load(&self, ordering: Ordering) -> Status {
+        pub fn load(&self, _ordering: Ordering) -> Status {
             // SAFETY: We know that the inner integer must have been constructed from a Status in
             // the first place.
-            unsafe { Status::new_unchecked(self.0.load(ordering)) }
+            //unsafe { Status::new_unchecked(self.0.load(ordering)) }
+            unsafe { core::ptr::read(self.0.get()) }
         }
         #[inline(always)]
-        pub fn store(&self, status: Status, ordering: Ordering) {
+        pub fn store(&self, status: Status, _ordering: Ordering) {
             // SAFETY: While not directly unsafe, this is safe because the value was retrieved from
             // a status, thus making transmutation safe.
-            self.0.store(status as u8, Ordering::Relaxed);
+            //self.0.store(status as u8, Ordering::Relaxed);
+            //self.0 = status;
+            unsafe {
+                core::ptr::write(self.0.get(), status);
+            }
         }
         #[inline(always)]
         pub fn compare_exchange(
@@ -109,13 +113,20 @@ mod status {
             success: Ordering,
             _failure: Ordering,
         ) -> Result<Status, Status> {
+            if self.load(success) != old {
+                return Err(old);
+            }
+            self.store(new, success);
+            return Ok(new);
+
+            /*
             if self.0.load(Ordering::Relaxed) != old as u8 {
                 // If the current value is not equal to the expected value, we return an error
                 // immediately.
                 return Err(old);
             }
             self.store(new, success);
-            return Ok(new);
+            return Ok(new);*/
 
             /*match self
                 .0
@@ -132,7 +143,9 @@ mod status {
         pub fn get_mut(&mut self) -> &mut Status {
             // SAFETY: Since we know that the u8 inside must be a valid Status, we can safely cast
             // it to a &mut Status.
-            unsafe { &mut *((self.0.get_mut() as *mut u8).cast::<Status>()) }
+            //unsafe { &mut *((self.0.get_mut() as *mut u8).cast::<Status>()) }
+            //&mut self.0
+            unsafe { &mut *self.0.get() }
         }
     }
 }
